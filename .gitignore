@@ -1,7 +1,9 @@
 .DS_Store
+._*
 *.log
 node_modules/
 .vscode/
 .idea/
 dist/
 build/
+

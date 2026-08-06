@@ -139,9 +139,13 @@ async function initApp(mode, fileMap = null) {
         try {
             let targetJson = (appAssetFolder === 'assets') ? 'assets.json' : `${appAssetFolder}/assets.json`;
             const response = await fetch(targetJson);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
             assetsConfig = await response.json();
         } catch (e) {
             console.error("assets.json failed to load", e);
+            if (location.protocol === 'file:') {
+                alert('⚠️ Error: El proyecto debe abrirse desde un servidor local (npx serve), no desde file://');
+            }
         }
     }
     try {
@@ -175,7 +179,9 @@ async function loadAllAssets(fileMap = null) {
         if (fileMap && fileMap[filename]) {
             path = URL.createObjectURL(fileMap[filename]);
         } else {
-            path = encodeURI(path);
+            // Normalize to NFC before encoding to fix Windows/macOS Unicode mismatch
+            // (e.g. filenames with accented chars like "CocheFantástico")
+            path = encodeURI(path.normalize('NFC'));
         }
         let ext = filename.split('.').pop().toLowerCase();
 
@@ -184,10 +190,14 @@ async function loadAllAssets(fileMap = null) {
                 let img = await new Promise((res, rej) => loadImage(path, img => res(img), err => rej(err)));
                 loadedAssets.push({ name: filename, type: 'image', data: img, sourceUrl: path });
                 expandedConfig.push(entry);
-            } else if (['mp4', 'webm', 'mov'].includes(ext)) {
-                let v = await new Promise((res) => {
-                    let v = createVideo(path, () => res(v));
-                    v.hide(); v.volume(1);
+            } else if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) {
+                let v = await new Promise((res, rej) => {
+                    let vid = createVideo(path, () => res(vid));
+                    vid.hide(); vid.volume(1);
+                    // Timeout: if video doesn't load in 10s (e.g. unsupported codec on Windows)
+                    // resolve with null so we can skip it gracefully
+                    vid.elt.onerror = () => rej(new Error('Video codec not supported: ' + filename));
+                    setTimeout(() => rej(new Error('Video load timeout: ' + filename)), 10000);
                 });
                 loadedAssets.push({ name: filename, type: 'video', data: v, sourceUrl: path });
                 expandedConfig.push(entry);
