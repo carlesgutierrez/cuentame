@@ -357,14 +357,15 @@ async function loadAllAssets(fileMap = null) {
                 expandedConfig.push(entry);
             } else if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) {
                 let v = await new Promise((res, rej) => {
-                    let vid = createVideo(path, () => res(vid));
+                    let settled = false;
+                    const done = (vid) => { if (!settled) { settled = true; res(vid); } };
+                    let vid = createVideo(path, () => done(vid));
                     vid.elt.preload = 'auto';
                     vid.elt.playsInline = true;
                     vid.hide(); vid.volume(masterVolume);
-                    // Timeout: if video doesn't load in 10s (e.g. unsupported codec on Windows)
-                    // resolve with null so we can skip it gracefully
-                    vid.elt.onerror = () => rej(new Error('Video codec not supported: ' + filename));
-                    setTimeout(() => rej(new Error('Video load timeout: ' + filename)), 10000);
+                    vid.elt.addEventListener('loadeddata', () => done(vid), { once: true });
+                    vid.elt.onerror = () => { if (!settled) { settled = true; rej(new Error('Video codec not supported: ' + filename)); } };
+                    setTimeout(() => { if (!settled) { settled = true; rej(new Error('Video load timeout: ' + filename)); } }, 30000);
                 });
                 let videoAsset = { name: filename, type: 'video', data: v, sourceUrl: path };
                 loadedAssets.push(videoAsset);
