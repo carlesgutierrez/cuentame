@@ -42,3 +42,9 @@ Para llevar este prototipo al siguiente nivel de interactividad, se proponen las
     *   Añadir zonas interactivas en las diapositivas que permitan elegir el camino de la historia (ej: elegir entre ir por el bosque o por la cueva), saltando a diferentes conjuntos de assets.
 5.  **Filtros de Visión por Computadora**:
     *   Si hay una cámara activa, superponer la cara del narrador o del público integrándolos en los dibujos o vídeos mediante máscaras dinámicas.
+
+---
+
+## 📝 TODO
+
+* **Soporte Multi-Monitor con Electron**: Empaquetar la aplicación con Electron para detectar los monitores conectados (`screen.getAllDisplays()`) y permitir mover la ventana o pasar a modo pantalla completa entre monitores (`1`, `2`, `3`...) desde la UI sin las restricciones de permisos/seguridad del navegador.

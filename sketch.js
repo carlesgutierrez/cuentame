@@ -18,6 +18,26 @@ let isSettingsOpen = false;
 let autoSortEnabled = false;
 let userAssetOrder = []; // To store manual order
 
+// Video playback options (loop) and master volume, persisted
+let videoSettings = {};
+let masterVolume = 1;
+
+// Drawing mode state (5 basic marker colors, curve strokes persisted per slide)
+const MARKER_COLORS = [
+    { name: 'Rojo', hex: '#ff3b30' },
+    { name: 'Azul', hex: '#007aff' },
+    { name: 'Amarillo', hex: '#ffcc00' },
+    { name: 'Verde', hex: '#34c759' },
+    { name: 'Blanco', hex: '#ffffff' }
+];
+const MARKER_WEIGHT = 16;
+let isDrawMode = false;
+let activeMarkerColor = MARKER_COLORS[0].hex;
+let slideDrawings = {};
+let currentStroke = null;
+let drawToggle;
+let drawToolbar;
+
 // Project info state with Defaults
 const DEFAULTS = {
     appTitle: 'El caracol y la ballena',
@@ -36,7 +56,7 @@ let appSubtitleColor = '';
 let clickFeedback = 0;
 let clickSide = '';
 
-function setup() {
+async function setup() {
     canvas = createCanvas(windowWidth, windowHeight);
     canvas.parent('sketch-container');
     imageMode(CENTER);
@@ -50,13 +70,36 @@ function setup() {
     appAssetFolder = getItem('appAssetFolder') || 'assets';
     let savedOrder = getItem('userAssetOrder');
     if (savedOrder) userAssetOrder = savedOrder;
+    let savedVideoSettings = getItem('videoSettings');
+    if (savedVideoSettings && typeof savedVideoSettings === 'object') videoSettings = savedVideoSettings;
+    let savedVol = getItem('masterVolume');
+    if (typeof savedVol === 'number' && !isNaN(savedVol)) masterVolume = constrain(savedVol, 0, 1);
+    let savedDrawings = getItem('slideDrawings');
+    if (savedDrawings && typeof savedDrawings === 'object') slideDrawings = savedDrawings;
 
     canvas.elt.oncontextmenu = () => { if (state !== 'SPLASH') return false; };
+
+    // p5.js 2.x async setup: update folders/assets and preload shared assets before draw() starts
+    await triggerAutoUpdateAssets();
+    try {
+        endAsset = await loadImage('assetsDefault/theEND.gif');
+    } catch (e) {
+        console.warn('Could not load endAsset:', e);
+    }
+
     createUI(); // Create UI early
-    createSplashScreen();
+    await createSplashScreen();
 }
 
-function createSplashScreen() {
+async function triggerAutoUpdateAssets() {
+    try {
+        await fetch('/api/update-assets');
+    } catch (e) {
+        // Ignore if running on a static server without /api/update-assets
+    }
+}
+
+async function createSplashScreen() {
     splashOverlay = createDiv();
     splashOverlay.id('splash-overlay');
     createDiv(appMainTitle).addClass('splash-title').parent(splashOverlay);
@@ -82,9 +125,10 @@ function createSplashScreen() {
 
     let btnDef = createButton('Cuentos de cuéntame').addClass('load-assets-btn').parent(defContainer);
 
-    fetch('folders.json')
-        .then(r => r.json())
-        .then(folders => {
+    try {
+        const res = await fetch('folders.json');
+        if (res.ok) {
+            const folders = await res.json();
             if (folders && folders.length > 0) {
                 sel.show();
                 sel.option('assets (Default)', 'assets');
@@ -93,8 +137,10 @@ function createSplashScreen() {
                 }
                 sel.selected(appAssetFolder);
             }
-        })
-        .catch(e => console.log("No folders.json found"));
+        }
+    } catch (e) {
+        console.log("No folders.json found");
+    }
 
     btnDef.mousePressed(() => {
         if (sel.elt.style.display !== 'none') {
@@ -116,7 +162,9 @@ function triggerLocalLoad() {
         let files = Array.from(e.target.files);
         let newConfig = []; let fileMap = {};
         for (let file of files) {
-            let name = file.name; let ext = name.split('.').pop().toLowerCase();
+            let name = file.name;
+            if (name.startsWith('.')) continue;
+            let ext = name.split('.').pop().toLowerCase();
             if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'webm', 'mov', 'pdf'].includes(ext)) {
                 newConfig.push(name); fileMap[name] = file;
             }
@@ -148,17 +196,20 @@ async function initApp(mode, fileMap = null) {
             }
         }
     }
-    try {
-        endAsset = await new Promise((res, rej) => {
-            loadImage('assetsDefault/theEND.gif', img => res(img), err => rej(err));
-        });
-    } catch (e) { }
+    if (!endAsset) {
+        try {
+            endAsset = await loadImage('assetsDefault/theEND.gif');
+        } catch (e) { }
+    }
     await loadAllAssets(fileMap);
     refreshUIContent(); // Update UI with loaded assets
     settingsToggle.style('display', 'flex'); // Show the settings gear once app starts
+    if (drawToggle) drawToggle.style('display', 'flex');
+    if (document.activeElement) document.activeElement.blur();
     currentIndex = 0;
     state = 'PLAYBACK';
     playCurrentAsset();
+    preloadAdjacentVideos();
 }
 
 async function loadAllAssets(fileMap = null) {
@@ -187,19 +238,22 @@ async function loadAllAssets(fileMap = null) {
 
         try {
             if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) {
-                let img = await new Promise((res, rej) => loadImage(path, img => res(img), err => rej(err)));
+                let img = await loadImage(path);
                 loadedAssets.push({ name: filename, type: 'image', data: img, sourceUrl: path });
                 expandedConfig.push(entry);
             } else if (['mp4', 'webm', 'mov', 'mkv'].includes(ext)) {
                 let v = await new Promise((res, rej) => {
                     let vid = createVideo(path, () => res(vid));
-                    vid.hide(); vid.volume(1);
+                    vid.elt.preload = 'auto';
+                    vid.elt.playsInline = true;
+                    vid.hide(); vid.volume(masterVolume);
                     // Timeout: if video doesn't load in 10s (e.g. unsupported codec on Windows)
                     // resolve with null so we can skip it gracefully
                     vid.elt.onerror = () => rej(new Error('Video codec not supported: ' + filename));
                     setTimeout(() => rej(new Error('Video load timeout: ' + filename)), 10000);
                 });
-                loadedAssets.push({ name: filename, type: 'video', data: v, sourceUrl: path });
+                let videoAsset = { name: filename, type: 'video', data: v, sourceUrl: path };
+                loadedAssets.push(videoAsset);
                 expandedConfig.push(entry);
             } else if (ext === 'pdf') {
                 if (!pdfCache[path]) {
@@ -261,15 +315,26 @@ async function renderPdfPage(pdf, num) {
 
 function draw() {
     background(0);
-    if (state === 'PLAYBACK') {
-        if (!isSettingsOpen) cursor(HAND); else cursor(ARROW);
-        renderPlayback();
-        renderFeedbackOverlay();
-    } else if (state === 'END') {
-        renderEndScreen();
-        renderFeedbackOverlay();
-    } else {
-        cursor(ARROW);
+    try {
+        if (state === 'PLAYBACK') {
+            if (isSettingsOpen) cursor(ARROW);
+            else if (isDrawMode) cursor(CROSS);
+            else cursor(HAND);
+            renderPlayback();
+            renderSlideDrawings();
+            renderFeedbackOverlay();
+        } else if (state === 'END') {
+            if (isSettingsOpen) cursor(ARROW);
+            else if (isDrawMode) cursor(CROSS);
+            else cursor(HAND);
+            renderEndScreen();
+            renderSlideDrawings();
+            renderFeedbackOverlay();
+        } else {
+            cursor(ARROW);
+        }
+    } catch (err) {
+        console.error('Draw error:', err);
     }
 }
 
@@ -280,16 +345,44 @@ function renderPlayback() {
     let asset = loadedAssets[assetIdx];
     if (!asset || !asset.data) return;
     let img = asset.data;
+    if (asset.type === 'video') {
+        let vidElt = img.elt;
+        let w = (vidElt && vidElt.videoWidth) || img.width || 0;
+        let h = (vidElt && vidElt.videoHeight) || img.height || 0;
+        if (w > 0 && h > 0 && vidElt) {
+            // Keep last decoded frame buffered so seeking backwards never flickers black
+            if (!asset.lastFrameCanvas) {
+                asset.lastFrameCanvas = document.createElement('canvas');
+                asset.lastFrameCtx = asset.lastFrameCanvas.getContext('2d');
+            }
+            if (asset.lastFrameCanvas.width !== w || asset.lastFrameCanvas.height !== h) {
+                asset.lastFrameCanvas.width = w;
+                asset.lastFrameCanvas.height = h;
+            }
+            if (vidElt.readyState >= 2 && !vidElt.seeking) {
+                asset.lastFrameCtx.drawImage(vidElt, 0, 0, w, h);
+                asset.hasFrame = true;
+            }
+            if (asset.hasFrame) {
+                let aspect = w / h;
+                let dw, dh;
+                if (width / height > aspect) { dh = height; dw = dh * aspect; }
+                else { dw = width; dh = dw / aspect; }
+                drawingContext.drawImage(asset.lastFrameCanvas, (width - dw) / 2, (height - dh) / 2, dw, dh);
+            }
+        }
+        renderVideoBar(img);
+        return;
+    }
+
     let w = img.width; let h = img.height;
-    if (w === 0 && img.elt && img.elt.videoWidth) { w = img.elt.videoWidth; h = img.elt.videoHeight; }
-    if (w > 0) {
+    if (w > 0 && h > 0) {
         let aspect = w / h;
         let dw, dh;
         if (width / height > aspect) { dh = height; dw = dh * aspect; }
         else { dw = width; dh = dw / aspect; }
         image(img, width / 2, height / 2, dw, dh);
     }
-    if (asset.type === 'video') renderVideoBar(asset.data);
 }
 
 function renderVideoBar(v) {
@@ -326,23 +419,71 @@ function renderEndScreen() {
     else { fill(255); textAlign(CENTER, CENTER); textSize(60); text("EL FIN", width / 2, height / 2); }
 }
 
-function keyPressed() {
-    if (isSettingsOpen) return;
-    if (keyCode === RIGHT_ARROW) navigateNext();
-    else if (keyCode === LEFT_ARROW) navigatePrev();
-    else if (key === ' ') togglePlayPause();
-    else if (keyCode === ENTER) restartCurrentSlide();
-    else if (key === 'S' || key === 's') saveCurrentConfig();
+function keyPressed(e) {
+    if (isSettingsOpen || state === 'SPLASH') return;
+    let tag = document.activeElement ? document.activeElement.tagName : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    if (key === 'ArrowRight' || keyCode === 39 || keyCode === RIGHT_ARROW) {
+        if (e && e.preventDefault) e.preventDefault();
+        navigateNext();
+    } else if (key === 'ArrowLeft' || keyCode === 37 || keyCode === LEFT_ARROW) {
+        if (e && e.preventDefault) e.preventDefault();
+        navigatePrev();
+    } else if (key === ' ') {
+        if (e && e.preventDefault) e.preventDefault();
+        togglePlayPause();
+    } else if (key === 'Enter' || keyCode === 13 || keyCode === ENTER) {
+        restartCurrentSlide();
+    } else if (key === 'S' || key === 's') {
+        saveCurrentConfig();
+    } else if (key === 'D' || key === 'd') {
+        toggleDrawMode();
+    }
 }
 
 function mousePressed(e) {
-    // If the click is on a UI element (not the canvas), ignore it for navigation
+    // If the click is on a UI element (not the canvas), ignore it
     if (e && e.target && canvas && e.target !== canvas.elt) return;
-
     if (isSettingsOpen || state === 'SPLASH') return;
+
+    if (isDrawMode) {
+        currentStroke = {
+            color: activeMarkerColor,
+            weight: MARKER_WEIGHT,
+            points: [{ x: constrain(mouseX / width, 0, 1), y: constrain(mouseY / height, 0, 1) }]
+        };
+        return;
+    }
+
     clickFeedback = 150;
     if (mouseX > width / 2) { clickSide = 'RIGHT'; navigateNext(); }
     else { clickSide = 'LEFT'; navigatePrev(); }
+}
+
+function mouseDragged(e) {
+    if (!isDrawMode || !currentStroke || isSettingsOpen || state === 'SPLASH') return;
+    if (e && e.target && canvas && e.target !== canvas.elt) return;
+
+    let nx = constrain(mouseX / width, 0, 1);
+    let ny = constrain(mouseY / height, 0, 1);
+    let pts = currentStroke.points;
+    let last = pts[pts.length - 1];
+    let distPx = dist(last.x * width, last.y * height, nx * width, ny * height);
+    if (distPx >= 3) {
+        pts.push({ x: nx, y: ny });
+    }
+}
+
+function mouseReleased() {
+    if (!isDrawMode || !currentStroke) return;
+    let key = getCurrentSlideKey();
+    if (key) {
+        if (!slideDrawings[key]) slideDrawings[key] = [];
+        slideDrawings[key].push(currentStroke);
+        storeItem('slideDrawings', slideDrawings);
+    }
+    currentStroke = null;
 }
 
 function mouseWheel(event) {
@@ -359,9 +500,15 @@ function mouseWheel(event) {
 
 function navigateNext() {
     stopCurrentAsset();
-    currentIndex++;
+    if (state === 'END') {
+        currentIndex = 0;
+        state = 'PLAYBACK';
+        preloadAdjacentVideos();
+        return;
+    }
+    currentIndex = min(currentIndex + 1, loadedAssets.length + 1);
     if (currentIndex > loadedAssets.length) state = 'END';
-    else { state = 'PLAYBACK'; playCurrentAsset(); }
+    else { state = 'PLAYBACK'; playCurrentAsset(); preloadAdjacentVideos(); }
 }
 
 function navigatePrev() {
@@ -369,6 +516,7 @@ function navigatePrev() {
     currentIndex = max(0, currentIndex - 1);
     state = 'PLAYBACK';
     playCurrentAsset();
+    preloadAdjacentVideos();
 }
 
 function jumpToAsset(idx) {
@@ -379,6 +527,7 @@ function jumpToAsset(idx) {
     // the click and navigating again immediately
     setTimeout(() => { if (isSettingsOpen) toggleSettings(); }, 10);
     playCurrentAsset();
+    preloadAdjacentVideos();
 }
 
 function togglePlayPause() {
@@ -391,11 +540,113 @@ function togglePlayPause() {
     }
 }
 
+async function warmupVideoAsset(asset) {
+    if (!asset || asset.type !== 'video' || !asset.data || !asset.data.elt) return;
+    if (asset.isWarming) return;
+    let activeIdx = currentIndex - 1;
+    if (loadedAssets[activeIdx] === asset) return;
+
+    asset.isWarming = true;
+    let vidElt = asset.data.elt;
+    try {
+        // Briefly play muted so the browser initializes the decoder & caches frame 0
+        vidElt.muted = true;
+        await vidElt.play();
+        await new Promise(r => requestAnimationFrame(r));
+        vidElt.pause();
+        vidElt.currentTime = 0;
+
+        let w = vidElt.videoWidth || 0;
+        let h = vidElt.videoHeight || 0;
+        if (w > 0 && h > 0 && vidElt.readyState >= 2) {
+            asset.lastFrameCanvas = document.createElement('canvas');
+            asset.lastFrameCanvas.width = w;
+            asset.lastFrameCanvas.height = h;
+            asset.lastFrameCtx = asset.lastFrameCanvas.getContext('2d');
+            asset.lastFrameCtx.drawImage(vidElt, 0, 0, w, h);
+            asset.hasFrame = true;
+        }
+        asset.lastWarmup = Date.now();
+    } catch (e) {
+        // Ignore if browser blocks muted autoplay
+    } finally {
+        asset.isWarming = false;
+        // Restore options only if still not the active playing slide
+        if (loadedAssets[currentIndex - 1] !== asset) {
+            applyVideoOptions(asset);
+        }
+    }
+}
+
+function preloadAdjacentVideos() {
+    // currentIndex 0 = Portada -> next asset index is 0
+    // currentIndex k = asset k-1 -> next is k, prev is k-2
+    let nextIdx = currentIndex;
+    let prevIdx = currentIndex - 2;
+    let now = Date.now();
+
+    [nextIdx, prevIdx].forEach(idx => {
+        if (idx >= 0 && idx < loadedAssets.length) {
+            let a = loadedAssets[idx];
+            if (a && a.type === 'video' && (!a.lastWarmup || now - a.lastWarmup > 8000)) {
+                warmupVideoAsset(a);
+            }
+        }
+    });
+}
+
+function getVideoKey(asset) {
+    return `${appAssetFolder}::${asset.name}`;
+}
+
+function getVideoOptions(asset) {
+    let key = getVideoKey(asset);
+    let saved = videoSettings[key] || {};
+    return { loop: Boolean(saved.loop), muted: Boolean(saved.muted) };
+}
+
+function setVideoOption(asset, prop, value) {
+    let key = getVideoKey(asset);
+    let current = getVideoOptions(asset);
+    videoSettings[key] = { ...current, [prop]: value };
+    storeItem('videoSettings', videoSettings);
+
+    // Apply immediately if this video is currently active
+    let activeIdx = currentIndex - 1;
+    if (activeIdx >= 0 && loadedAssets[activeIdx] === asset) {
+        applyVideoOptions(asset);
+    }
+    refreshUIContent();
+}
+
+function applyVideoOptions(asset) {
+    if (!asset || asset.type !== 'video' || !asset.data) return;
+    let opts = getVideoOptions(asset);
+    asset.data.elt.loop = Boolean(opts.loop);
+    asset.data.elt.muted = Boolean(opts.muted);
+    asset.data.volume(opts.muted ? 0 : masterVolume);
+}
+
+function setMasterVolume(vol) {
+    masterVolume = constrain(vol, 0, 1);
+    storeItem('masterVolume', masterVolume);
+    for (let asset of loadedAssets) {
+        if (asset && asset.type === 'video' && asset.data) {
+            let opts = getVideoOptions(asset);
+            asset.data.volume(opts.muted ? 0 : masterVolume);
+        }
+    }
+}
+
 function restartCurrentSlide() {
     let assetIdx = currentIndex - 1;
     if (assetIdx >= 0 && assetIdx < loadedAssets.length) {
         let a = loadedAssets[assetIdx];
-        if (a.type === 'video') { a.data.stop(); a.data.play(); }
+        if (a.type === 'video') {
+            a.data.stop();
+            applyVideoOptions(a);
+            a.data.play();
+        }
     }
 }
 
@@ -403,7 +654,10 @@ function playCurrentAsset() {
     let assetIdx = currentIndex - 1;
     if (assetIdx >= 0 && assetIdx < loadedAssets.length) {
         let a = loadedAssets[assetIdx];
-        if (a.type === 'video') a.data.play();
+        if (a.type === 'video') {
+            applyVideoOptions(a);
+            a.data.play();
+        }
     }
 }
 
@@ -411,7 +665,83 @@ function stopCurrentAsset() {
     let assetIdx = currentIndex - 1;
     if (assetIdx >= 0 && assetIdx < loadedAssets.length) {
         let a = loadedAssets[assetIdx];
-        if (a && a.type === 'video') a.data.stop();
+        if (a && a.type === 'video') {
+            a.data.stop();
+        }
+    }
+}
+
+function getCurrentSlideKey() {
+    if (state === 'END') return `${appAssetFolder}::__END__`;
+    if (currentIndex === 0) return `${appAssetFolder}::__TITLE__`;
+    let assetIdx = currentIndex - 1;
+    if (assetIdx >= 0 && assetIdx < loadedAssets.length) {
+        return `${appAssetFolder}::${loadedAssets[assetIdx].name}`;
+    }
+    return null;
+}
+
+function renderSlideDrawings() {
+    let key = getCurrentSlideKey();
+    let strokes = key && slideDrawings[key] ? slideDrawings[key] : [];
+    if (strokes.length === 0 && !currentStroke) return;
+
+    push();
+    noFill();
+    strokeCap(ROUND);
+    strokeJoin(ROUND);
+    for (let s of strokes) drawCurveStroke(s);
+    if (currentStroke) drawCurveStroke(currentStroke);
+    pop();
+}
+
+function drawCurveStroke(s) {
+    if (!s || !s.points || s.points.length === 0) return;
+    stroke(s.color || '#ffffff');
+    strokeWeight(s.weight || MARKER_WEIGHT);
+    let pts = s.points;
+    if (pts.length === 1) {
+        point(pts[0].x * width, pts[0].y * height);
+    } else if (pts.length === 2) {
+        line(pts[0].x * width, pts[0].y * height, pts[1].x * width, pts[1].y * height);
+    } else {
+        beginShape();
+        splineVertex(pts[0].x * width, pts[0].y * height);
+        for (let p of pts) {
+            splineVertex(p.x * width, p.y * height);
+        }
+        let last = pts[pts.length - 1];
+        splineVertex(last.x * width, last.y * height);
+        endShape();
+    }
+}
+
+function toggleDrawMode() {
+    isDrawMode = !isDrawMode;
+    if (drawToggle) {
+        if (isDrawMode) drawToggle.addClass('active');
+        else drawToggle.removeClass('active');
+    }
+    if (drawToolbar) {
+        if (isDrawMode) drawToolbar.removeClass('hidden');
+        else drawToolbar.addClass('hidden');
+    }
+    if (document.activeElement) document.activeElement.blur();
+}
+
+function undoLastStroke() {
+    let key = getCurrentSlideKey();
+    if (key && slideDrawings[key] && slideDrawings[key].length > 0) {
+        slideDrawings[key].pop();
+        storeItem('slideDrawings', slideDrawings);
+    }
+}
+
+function clearSlideDrawing() {
+    let key = getCurrentSlideKey();
+    if (key && slideDrawings[key]) {
+        delete slideDrawings[key];
+        storeItem('slideDrawings', slideDrawings);
     }
 }
 
@@ -424,12 +754,54 @@ function createUI() {
         settingsToggle.id('settings-toggle');
     }
     settingsToggle.mousePressed(toggleSettings);
-
-    // Determine early visibility based on local files vs network load
     settingsToggle.hide();
+
+    if (!drawToggle) {
+        drawToggle = createButton('✏️');
+        drawToggle.id('draw-toggle');
+        drawToggle.attribute('title', 'Modo Dibujo (Tecla D)');
+        drawToggle.mousePressed(toggleDrawMode);
+        drawToggle.hide();
+    }
+
+    if (!drawToolbar) {
+        drawToolbar = createDiv();
+        drawToolbar.id('draw-toolbar');
+        drawToolbar.addClass('hidden');
+        renderDrawToolbar();
+    }
 
     if (!settingsOverlay) settingsOverlay = createDiv().addClass('setup-ui hidden');
     refreshUIContent();
+}
+
+function renderDrawToolbar() {
+    if (!drawToolbar) return;
+    drawToolbar.html('');
+
+    MARKER_COLORS.forEach(c => {
+        let btn = createButton('');
+        btn.addClass('draw-color-btn');
+        if (activeMarkerColor === c.hex) btn.addClass('selected');
+        btn.style('background-color', c.hex);
+        btn.attribute('title', c.name);
+        btn.parent(drawToolbar);
+        btn.mousePressed(() => {
+            activeMarkerColor = c.hex;
+            renderDrawToolbar();
+            if (document.activeElement) document.activeElement.blur();
+        });
+    });
+
+    createButton('↩️').addClass('draw-action-btn').attribute('title', 'Deshacer trazo').parent(drawToolbar).mousePressed(() => {
+        undoLastStroke();
+        if (document.activeElement) document.activeElement.blur();
+    });
+
+    createButton('🗑️').addClass('draw-action-btn').attribute('title', 'Borrar dibujo').parent(drawToolbar).mousePressed(() => {
+        clearSlideDrawing();
+        if (document.activeElement) document.activeElement.blur();
+    });
 }
 
 function refreshUIContent() {
@@ -448,7 +820,8 @@ function refreshUIContent() {
     let selectDropdown = createSelect().addClass('action-btn').style('background', '#222').style('color', 'white').style('border', '1px solid #444').parent(actions);
     selectDropdown.option('Cuentos Locales...', '');
     
-    fetch('folders.json')
+    triggerAutoUpdateAssets()
+        .then(() => fetch('folders.json'))
         .then(res => res.json())
         .then(folders => {
             folders.forEach(f => selectDropdown.option(f, f));
@@ -501,6 +874,19 @@ function refreshUIContent() {
     sIn.input(() => { appSubtitle = sIn.value(); storeItem('appSubtitle', appSubtitle); });
     createCompactPicker(sRow, 'appSubtitleColor', sIn);
 
+    // Master Volume
+    let vRow = createDiv().addClass('ui-row-compact').style('margin-top', '8px').parent(initialItem);
+    let vFields = createDiv().addClass('fields-stack').style('width', '100%').parent(vRow);
+    let volLabel = createElement('label', `🔊 Volumen general: ${Math.round(masterVolume * 100)}%`).parent(vFields);
+    let volSlider = createSlider(0, 1, masterVolume, 0.05).parent(vFields);
+    volSlider.style('width', '100%');
+    volSlider.style('accent-color', '#4CAF50');
+    volSlider.input(() => {
+        let val = parseFloat(volSlider.value());
+        setMasterVolume(val);
+        volLabel.html(`🔊 Volumen general: ${Math.round(masterVolume * 100)}%`);
+    });
+
     if (loadedAssets.length === 0) {
         let w = createDiv().addClass('no-assets-warning').parent(settingsOverlay);
         w.html('<b>¡No hay assets!</b> Carga en <code>/assets</code> o usa <b>Sync Folder</b>.');
@@ -521,6 +907,7 @@ function refreshUIContent() {
         stopCurrentAsset();
         currentIndex = 0;
         state = 'PLAYBACK';
+        preloadAdjacentVideos();
         setTimeout(() => { if (isSettingsOpen) toggleSettings(); }, 10);
     });
     createDiv('✨').addClass('asset-thumbnail').style('background', '#442222').parent(thumbStart);
@@ -535,6 +922,30 @@ function refreshUIContent() {
         else createDiv('🎬').addClass('asset-thumbnail').style('background', '#333').parent(thumb);
         createDiv('👁️').addClass('eye-overlay').parent(thumb);
         createSpan((idx + 2) + '. ' + asset.name).addClass('asset-name').parent(item);
+
+        if (asset.type === 'video') {
+            let vOpts = getVideoOptions(asset);
+            let vBtns = createDiv().addClass('video-options-btns').parent(item);
+
+            let muteSvg = vOpts.muted
+                ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`
+                : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
+
+            let muteBtn = createButton(muteSvg).addClass('video-opt-btn').parent(vBtns);
+            muteBtn.attribute('title', vOpts.muted ? 'Activar sonido' : 'Silenciar vídeo (Mute)');
+            if (vOpts.muted) muteBtn.addClass('mute-active');
+            muteBtn.mousePressed(e => {
+                e.stopPropagation();
+                setVideoOption(asset, 'muted', !vOpts.muted);
+            });
+
+            let loopBtn = createButton('🔁 Loop').addClass('video-opt-btn').parent(vBtns);
+            if (vOpts.loop) loopBtn.addClass('active-toggle');
+            loopBtn.mousePressed(e => {
+                e.stopPropagation();
+                setVideoOption(asset, 'loop', !vOpts.loop);
+            });
+        }
 
         if (!autoSortEnabled) {
             let btns = createDiv().addClass('reorder-btns').parent(item);
@@ -618,8 +1029,9 @@ function refreshUIContent() {
     createSpan((loadedAssets.length + 2) + ". FIN (Créditos)").addClass('asset-name').style('font-weight', 'bold').style('color', '#ffffff').parent(itemEnd);
 
     let legend = createDiv().addClass('ui-legend').parent(settingsOverlay);
-    createDiv('<b>Navegación</b> Clic Mitad Derecha/Izquierda o Flechas.').parent(legend);
+    createDiv('<b>Navegación</b> Clic Mitad Derecha/Izquierda o Flechas ◀ ▶.').parent(legend);
     createDiv('<b>Vídeo</b> Rueda para "Scratch". Espacio para Pause.').parent(legend);
+    createDiv('<b>Dibujo</b> Botón ✏️ o tecla D para activar rotulador.').parent(legend);
 }
 
 function createCompactPicker(parent, propName, targetEl = null) {
@@ -680,6 +1092,9 @@ function resetDefaults() {
         removeItem('autoSortEnabled');
         removeItem('userAssetOrder');
         removeItem('appAssetFolder');
+        removeItem('videoSettings');
+        removeItem('slideDrawings');
+        removeItem('masterVolume');
         location.reload();
     }
 }
@@ -687,7 +1102,11 @@ function resetDefaults() {
 function toggleSettings() {
     isSettingsOpen = !isSettingsOpen;
     if (isSettingsOpen) settingsOverlay.removeClass('hidden');
-    else { settingsOverlay.addClass('hidden'); requestFullscreenIfPossible(); }
+    else {
+        settingsOverlay.addClass('hidden');
+        requestFullscreenIfPossible();
+        if (document.activeElement) document.activeElement.blur();
+    }
 }
 
 function moveAsset(idx, dir) {
@@ -724,7 +1143,9 @@ async function syncFolder() {
         let files = Array.from(e.target.files);
         let newConfig = []; let fileMap = {};
         for (let file of files) {
-            let name = file.name; let ext = name.split('.').pop().toLowerCase();
+            let name = file.name;
+            if (name.startsWith('.')) continue;
+            let ext = name.split('.').pop().toLowerCase();
             if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'webm', 'mov', 'pdf'].includes(ext)) {
                 newConfig.push(name); fileMap[name] = file;
             }

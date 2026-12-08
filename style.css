@@ -440,3 +440,126 @@ canvas {
     margin-bottom: 10px;
     line-height: 1.4;
 }
+
+/* --- Video Options in Asset List --- */
+.video-options-btns {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.video-opt-btn {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #bbb;
+    padding: 4px 7px;
+    border-radius: 5px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transition: background 0.2s, color 0.2s;
+}
+
+.video-opt-btn.mute-active {
+    background: #662222 !important;
+    border-color: #ff5555 !important;
+    color: #ffffff !important;
+}
+
+.video-opt-btn:hover {
+    background: rgba(255, 255, 255, 0.18);
+    color: white;
+}
+
+/* --- Draw Mode UI --- */
+#draw-toggle {
+    position: fixed;
+    top: 20px;
+    right: 76px;
+    background: transparent;
+    border: none;
+    color: white;
+    opacity: 0.35;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    cursor: pointer;
+    z-index: 5000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.4rem;
+    transition: all 0.25s ease;
+}
+
+#draw-toggle:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.12);
+    transform: scale(1.1);
+}
+
+#draw-toggle.active {
+    opacity: 1;
+    background: rgba(255, 204, 0, 0.25);
+    border: 1px solid rgba(255, 204, 0, 0.7);
+}
+
+#draw-toolbar {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(20, 20, 20, 0.88);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 999px;
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    z-index: 4500;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+#draw-toolbar.hidden {
+    display: none;
+}
+
+.draw-color-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s;
+}
+
+.draw-color-btn:hover {
+    transform: scale(1.15);
+}
+
+.draw-color-btn.selected {
+    border: 3px solid #ffffff;
+    transform: scale(1.2);
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+}
+
+.draw-action-btn {
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: white;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.draw-action-btn:hover {
+    background: rgba(255, 255, 255, 0.25);
+}
