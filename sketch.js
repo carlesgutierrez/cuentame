@@ -126,7 +126,7 @@ async function createSplashScreen() {
     let btnDef = createButton('Cuentos de cuéntame').addClass('load-assets-btn').parent(defContainer);
 
     try {
-        const res = await fetch('folders.json');
+        const res = await fetch('folders.json', { cache: 'no-store' });
         if (res.ok) {
             const folders = await res.json();
             if (folders && folders.length > 0) {
@@ -186,7 +186,7 @@ async function initApp(mode, fileMap = null) {
     if (mode === 'default') {
         try {
             let targetJson = (appAssetFolder === 'assets') ? 'assets.json' : `${appAssetFolder}/assets.json`;
-            const response = await fetch(targetJson);
+            const response = await fetch(targetJson, { cache: 'no-store' });
             if (!response.ok) throw new Error('HTTP ' + response.status);
             assetsConfig = await response.json();
         } catch (e) {
@@ -821,7 +821,7 @@ function refreshUIContent() {
     selectDropdown.option('Cuentos Locales...', '');
     
     triggerAutoUpdateAssets()
-        .then(() => fetch('folders.json'))
+        .then(() => fetch('folders.json', { cache: 'no-store' }))
         .then(res => res.json())
         .then(folders => {
             folders.forEach(f => selectDropdown.option(f, f));
@@ -835,7 +835,7 @@ function refreshUIContent() {
         let folderName = selectDropdown.value();
         if (folderName) {
             try {
-                const response = await fetch(`${folderName}/assets.json`);
+                const response = await fetch(`${folderName}/assets.json`, { cache: 'no-store' });
                 assetsConfig = await response.json();
                 appAssetFolder = folderName;
                 storeItem('appLoadMethod', 'default');
