@@ -85,6 +85,13 @@ const server = http.createServer((req, res) => {
                     JSON.stringify(output, null, 2)
                 );
 
+                if (payload.drawings && typeof payload.drawings === 'object') {
+                    fs.writeFileSync(
+                        path.join(targetDir, 'drawings.json'),
+                        JSON.stringify(payload.drawings, null, 2)
+                    );
+                }
+
                 res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
                 res.end(JSON.stringify({ ok: true }));
             } catch (err) {

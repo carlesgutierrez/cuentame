@@ -148,6 +148,39 @@ function applyLoadedStoryJson(rawData, folderName) {
     }
 }
 
+function getStoryDrawingsPayload(folderName) {
+    let prefix = `${folderName || 'assets'}::`;
+    let out = {};
+    for (let fullKey in slideDrawings) {
+        if (fullKey.startsWith(prefix)) {
+            let slideName = fullKey.slice(prefix.length);
+            let strokes = slideDrawings[fullKey];
+            if (Array.isArray(strokes) && strokes.length > 0) {
+                out[slideName] = strokes;
+            }
+        }
+    }
+    return out;
+}
+
+async function loadStoryDrawings(folderName) {
+    let key = folderName || 'assets';
+    try {
+        let url = (key === 'assets') ? 'drawings.json' : `${key}/drawings.json`;
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) return;
+        const diskDrawings = await res.json();
+        if (diskDrawings && typeof diskDrawings === 'object') {
+            for (let slideName in diskDrawings) {
+                let fullKey = `${key}::${slideName}`;
+                if (slideDrawings[fullKey] === undefined && Array.isArray(diskDrawings[slideName])) {
+                    slideDrawings[fullKey] = diskDrawings[slideName];
+                }
+            }
+        }
+    } catch (e) { }
+}
+
 async function saveStoryToDisk(btnEl = null) {
     saveStoryMetadataLocal();
     try {
@@ -162,7 +195,8 @@ async function saveStoryToDisk(btnEl = null) {
                     appSubtitle,
                     appTitleColor,
                     appSubtitleColor
-                }
+                },
+                drawings: getStoryDrawingsPayload(appAssetFolder || 'assets')
             })
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -172,7 +206,7 @@ async function saveStoryToDisk(btnEl = null) {
             setTimeout(() => btnEl.html('💾 Guardar'), 1800);
         }
     } catch (e) {
-        alert('Los cambios quedan memorizados en tu navegador.\n\nPara guardar en el archivo assets.json local, ejecuta la web en local con: node server.js');
+        alert('Los cambios quedan memorizados en tu navegador.\n\nPara guardar en los archivos locales (assets.json y drawings.json), ejecuta la web en local con: node server.js');
     }
 }
 
@@ -267,6 +301,7 @@ async function initApp(mode, fileMap = null) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const rawData = await response.json();
             applyLoadedStoryJson(rawData, appAssetFolder);
+            await loadStoryDrawings(appAssetFolder);
         } catch (e) {
             console.error("assets.json failed to load", e);
             loadStoryMetadata(appAssetFolder, null);
@@ -818,8 +853,8 @@ function undoLastStroke() {
 
 function clearSlideDrawing() {
     let key = getCurrentSlideKey();
-    if (key && slideDrawings[key]) {
-        delete slideDrawings[key];
+    if (key) {
+        slideDrawings[key] = [];
         storeItem('slideDrawings', slideDrawings);
     }
 }
@@ -924,6 +959,7 @@ function refreshUIContent() {
                 storeItem('appLoadMethod', 'default');
                 storeItem('appAssetFolder', folderName);
                 applyLoadedStoryJson(rawData, folderName);
+                await loadStoryDrawings(folderName);
                 await loadAllAssets();
                 refreshUIContent();
                 currentIndex = 0;
