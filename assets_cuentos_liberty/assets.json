@@ -1,3 +1,9 @@
-[
-  "Comic Los LIberty cap 1 2 y 3.pdf"
-]
+{
+  "appTitle": "cuentos liberty",
+  "appSubtitle": "Un cuentacuentos digital",
+  "appTitleColor": "#ffffff",
+  "appSubtitleColor": "#ffffff",
+  "assets": [
+    "Comic Los LIberty cap 1 2 y 3.pdf"
+  ]
+}

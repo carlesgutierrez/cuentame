@@ -66,18 +66,24 @@ const server = http.createServer((req, res) => {
                     return;
                 }
 
-                if (payload.config && typeof payload.config === 'object') {
-                    fs.writeFileSync(
-                        path.join(targetDir, 'config.json'),
-                        JSON.stringify(payload.config, null, 2)
-                    );
-                }
-                if (Array.isArray(payload.assetsOrder)) {
-                    fs.writeFileSync(
-                        path.join(targetDir, 'assets.json'),
-                        JSON.stringify(payload.assetsOrder, null, 2)
-                    );
-                }
+                const cfg = (payload.config && typeof payload.config === 'object') ? payload.config : {};
+                const assetsArr = Array.isArray(payload.assetsOrder) ? payload.assetsOrder : [];
+                const defaultTitle = folder === 'assets'
+                    ? 'El caracol y la ballena'
+                    : folder.replace(/^assets_/, '').replace(/_/g, ' ');
+
+                const output = {
+                    appTitle: cfg.appTitle !== undefined ? cfg.appTitle : defaultTitle,
+                    appSubtitle: cfg.appSubtitle !== undefined ? cfg.appSubtitle : 'Un cuentacuentos digital',
+                    appTitleColor: cfg.appTitleColor || '#ffffff',
+                    appSubtitleColor: cfg.appSubtitleColor || '#ffffff',
+                    assets: assetsArr
+                };
+
+                fs.writeFileSync(
+                    path.join(targetDir, 'assets.json'),
+                    JSON.stringify(output, null, 2)
+                );
 
                 res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
                 res.end(JSON.stringify({ ok: true }));

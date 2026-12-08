@@ -119,18 +119,10 @@ function saveStoryMetadataLocal() {
     storeItem('appSubtitleColor', appSubtitleColor);
 }
 
-async function loadStoryMetadata(folderName, fetchDiskConfig = true) {
+function loadStoryMetadata(folderName, diskData = null) {
     let key = folderName || 'assets';
     let saved = storyConfigs[key];
-    let disk = null;
-
-    if (fetchDiskConfig && key) {
-        try {
-            let cfgUrl = (key === 'assets') ? 'config.json' : `${key}/config.json`;
-            const res = await fetch(cfgUrl, { cache: 'no-store' });
-            if (res.ok) disk = await res.json();
-        } catch (e) { }
-    }
+    let disk = (!Array.isArray(diskData) && diskData && typeof diskData === 'object') ? diskData : null;
 
     let defaultTitle = (key === 'assets')
         ? DEFAULTS.appTitle
@@ -141,6 +133,19 @@ async function loadStoryMetadata(folderName, fetchDiskConfig = true) {
     appSubtitle = src.appSubtitle !== undefined ? src.appSubtitle : DEFAULTS.appSubtitle;
     appTitleColor = src.appTitleColor || DEFAULTS.appTitleColor;
     appSubtitleColor = src.appSubtitleColor || DEFAULTS.appSubtitleColor;
+}
+
+function applyLoadedStoryJson(rawData, folderName) {
+    if (Array.isArray(rawData)) {
+        assetsConfig = rawData;
+        loadStoryMetadata(folderName, null);
+    } else if (rawData && typeof rawData === 'object') {
+        assetsConfig = Array.isArray(rawData.assets) ? rawData.assets : [];
+        loadStoryMetadata(folderName, rawData);
+    } else {
+        assetsConfig = [];
+        loadStoryMetadata(folderName, null);
+    }
 }
 
 async function saveStoryToDisk(btnEl = null) {
@@ -167,7 +172,7 @@ async function saveStoryToDisk(btnEl = null) {
             setTimeout(() => btnEl.html('💾 Guardar'), 1800);
         }
     } catch (e) {
-        alert('Los cambios quedan memorizados en tu navegador.\n\nPara guardar en archivos locales (config.json y assets.json), ejecuta la web en local con: node server.js');
+        alert('Los cambios quedan memorizados en tu navegador.\n\nPara guardar en el archivo assets.json local, ejecuta la web en local con: node server.js');
     }
 }
 
@@ -256,16 +261,17 @@ async function initApp(mode, fileMap = null) {
     splashOverlay.addClass('fade-out');
     requestFullscreenIfPossible();
     if (mode === 'default') {
-        await loadStoryMetadata(appAssetFolder, true);
         try {
             let targetJson = (appAssetFolder === 'assets') ? 'assets.json' : `${appAssetFolder}/assets.json`;
             const response = await fetch(targetJson, { cache: 'no-store' });
             if (!response.ok) throw new Error('HTTP ' + response.status);
-            assetsConfig = await response.json();
+            const rawData = await response.json();
+            applyLoadedStoryJson(rawData, appAssetFolder);
         } catch (e) {
             console.error("assets.json failed to load", e);
+            loadStoryMetadata(appAssetFolder, null);
             if (location.protocol === 'file:') {
-                alert('⚠️ Error: El proyecto debe abrirse desde un servidor local (npx serve), no desde file://');
+                alert('⚠️ Error: El proyecto debe abrirse desde un servidor local (node server.js), no desde file://');
             }
         }
     }
@@ -909,20 +915,24 @@ function refreshUIContent() {
         if (folderName) {
             try {
                 const response = await fetch(`${folderName}/assets.json`, { cache: 'no-store' });
-                assetsConfig = await response.json();
+                if (!response.ok) {
+                    throw new Error(`No se encontró ${folderName}/assets.json (HTTP ${response.status})`);
+                }
+                const rawData = await response.json();
+                stopCurrentAsset();
                 appAssetFolder = folderName;
                 storeItem('appLoadMethod', 'default');
                 storeItem('appAssetFolder', folderName);
-                await loadStoryMetadata(folderName, true);
+                applyLoadedStoryJson(rawData, folderName);
                 await loadAllAssets();
                 refreshUIContent();
-                stopCurrentAsset();
                 currentIndex = 0;
                 state = 'PLAYBACK';
                 playCurrentAsset();
                 preloadAdjacentVideos();
             } catch (e) {
-                alert(`Error al cargar el cuento de ${folderName}. ¿Tiene un assets.json?`);
+                console.error('Error al cambiar de cuento:', e);
+                alert(`Error al cargar el cuento de ${folderName}: ${e.message}`);
             }
         }
     });
@@ -1241,7 +1251,13 @@ async function syncFolder() {
 }
 
 function saveCurrentConfig() {
-    saveJSON(assetsConfig, 'assets.json');
+    saveJSON({
+        appTitle,
+        appSubtitle,
+        appTitleColor,
+        appSubtitleColor,
+        assets: assetsConfig
+    }, 'assets.json');
     console.log("Assets configuration saved locally.");
 }
 function windowResized() { resizeCanvas(windowWidth, windowHeight); }

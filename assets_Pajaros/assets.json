@@ -1,8 +1,14 @@
-[
-  "copeton_01.mp4",
-  "paloma_01.mp4",
-  "paloma_02.mp4",
-  "paloma_03.mp4",
-  "paloma_04.jpg",
-  "paloma_05.mp4"
-]
+{
+  "appTitle": "Pajaros",
+  "appSubtitle": "Un cuentacuentos digital",
+  "appTitleColor": "#ffffff",
+  "appSubtitleColor": "#ffffff",
+  "assets": [
+    "copeton_01.mp4",
+    "paloma_01.mp4",
+    "paloma_02.mp4",
+    "paloma_03.mp4",
+    "paloma_04.jpg",
+    "paloma_05.mp4"
+  ]
+}

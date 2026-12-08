@@ -1,7 +1,13 @@
-[
-  "00_Mazinger.webm",
-  "01_CocheFantastico.webm",
-  "02_WALL-E.webm",
-  "03_Taller.pdf",
-  "04_ResumenTaller.png"
-]
+{
+  "appTitle": "tallerRobotica",
+  "appSubtitle": "Un cuentacuentos digital",
+  "appTitleColor": "#ffffff",
+  "appSubtitleColor": "#ffffff",
+  "assets": [
+    "00_Mazinger.webm",
+    "01_CocheFantastico.webm",
+    "02_WALL-E.webm",
+    "03_Taller.pdf",
+    "04_ResumenTaller.png"
+  ]
+}
