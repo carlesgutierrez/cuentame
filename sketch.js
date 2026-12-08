@@ -21,6 +21,8 @@ let userAssetOrder = []; // To store manual order
 // Video playback options (loop) and master volume, persisted
 let videoSettings = {};
 let masterVolume = 1;
+let storyConfigs = {};
+let hasLocalServer = false;
 
 // Drawing mode state (5 basic marker colors, curve strokes persisted per slide)
 const MARKER_COLORS = [
@@ -76,6 +78,8 @@ async function setup() {
     if (typeof savedVol === 'number' && !isNaN(savedVol)) masterVolume = constrain(savedVol, 0, 1);
     let savedDrawings = getItem('slideDrawings');
     if (savedDrawings && typeof savedDrawings === 'object') slideDrawings = savedDrawings;
+    let savedStoryConfigs = getItem('storyConfigs');
+    if (savedStoryConfigs && typeof savedStoryConfigs === 'object') storyConfigs = savedStoryConfigs;
 
     canvas.elt.oncontextmenu = () => { if (state !== 'SPLASH') return false; };
 
@@ -93,9 +97,77 @@ async function setup() {
 
 async function triggerAutoUpdateAssets() {
     try {
-        await fetch('/api/update-assets');
+        const res = await fetch('/api/update-assets', { cache: 'no-store' });
+        if (res.ok) hasLocalServer = true;
     } catch (e) {
-        // Ignore if running on a static server without /api/update-assets
+        hasLocalServer = false;
+    }
+}
+
+function saveStoryMetadataLocal() {
+    if (!appAssetFolder) return;
+    storyConfigs[appAssetFolder] = {
+        appTitle,
+        appSubtitle,
+        appTitleColor,
+        appSubtitleColor
+    };
+    storeItem('storyConfigs', storyConfigs);
+    storeItem('appTitle', appTitle);
+    storeItem('appSubtitle', appSubtitle);
+    storeItem('appTitleColor', appTitleColor);
+    storeItem('appSubtitleColor', appSubtitleColor);
+}
+
+async function loadStoryMetadata(folderName, fetchDiskConfig = true) {
+    let key = folderName || 'assets';
+    let saved = storyConfigs[key];
+    let disk = null;
+
+    if (fetchDiskConfig && key) {
+        try {
+            let cfgUrl = (key === 'assets') ? 'config.json' : `${key}/config.json`;
+            const res = await fetch(cfgUrl, { cache: 'no-store' });
+            if (res.ok) disk = await res.json();
+        } catch (e) { }
+    }
+
+    let defaultTitle = (key === 'assets')
+        ? DEFAULTS.appTitle
+        : key.replace(/^assets_/, '').replace(/_/g, ' ');
+
+    let src = saved || disk || {};
+    appTitle = src.appTitle !== undefined ? src.appTitle : defaultTitle;
+    appSubtitle = src.appSubtitle !== undefined ? src.appSubtitle : DEFAULTS.appSubtitle;
+    appTitleColor = src.appTitleColor || DEFAULTS.appTitleColor;
+    appSubtitleColor = src.appSubtitleColor || DEFAULTS.appSubtitleColor;
+}
+
+async function saveStoryToDisk(btnEl = null) {
+    saveStoryMetadataLocal();
+    try {
+        const res = await fetch('/api/save-story', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                folder: appAssetFolder || 'assets',
+                assetsOrder: assetsConfig,
+                config: {
+                    appTitle,
+                    appSubtitle,
+                    appTitleColor,
+                    appSubtitleColor
+                }
+            })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        hasLocalServer = true;
+        if (btnEl) {
+            btnEl.html('✅ Guardado');
+            setTimeout(() => btnEl.html('💾 Guardar'), 1800);
+        }
+    } catch (e) {
+        alert('Los cambios quedan memorizados en tu navegador.\n\nPara guardar en archivos locales (config.json y assets.json), ejecuta la web en local con: node server.js');
     }
 }
 
@@ -184,6 +256,7 @@ async function initApp(mode, fileMap = null) {
     splashOverlay.addClass('fade-out');
     requestFullscreenIfPossible();
     if (mode === 'default') {
+        await loadStoryMetadata(appAssetFolder, true);
         try {
             let targetJson = (appAssetFolder === 'assets') ? 'assets.json' : `${appAssetFolder}/assets.json`;
             const response = await fetch(targetJson, { cache: 'no-store' });
@@ -840,17 +913,23 @@ function refreshUIContent() {
                 appAssetFolder = folderName;
                 storeItem('appLoadMethod', 'default');
                 storeItem('appAssetFolder', folderName);
+                await loadStoryMetadata(folderName, true);
                 await loadAllAssets();
                 refreshUIContent();
                 stopCurrentAsset();
                 currentIndex = 0;
                 state = 'PLAYBACK';
                 playCurrentAsset();
+                preloadAdjacentVideos();
             } catch (e) {
                 alert(`Error al cargar el cuento de ${folderName}. ¿Tiene un assets.json?`);
             }
         }
     });
+
+    let saveBtn = createButton('💾 Guardar').addClass('action-btn save-btn').parent(actions);
+    saveBtn.attribute('title', 'Guardar título, subtítulo y orden en local (requiere node server.js)');
+    saveBtn.mousePressed(() => saveStoryToDisk(saveBtn));
 
     createButton('✕ Close').addClass('action-btn').parent(actions).mousePressed(toggleSettings);
 
@@ -862,7 +941,7 @@ function refreshUIContent() {
     createElement('label', 'Título:').parent(tFields);
     let tIn = createInput(appTitle).parent(tFields).addClass('ui-input-small');
     tIn.style('color', appTitleColor);
-    tIn.input(() => { appTitle = tIn.value(); storeItem('appTitle', appTitle); });
+    tIn.input(() => { appTitle = tIn.value(); saveStoryMetadataLocal(); });
     createCompactPicker(tRow, 'appTitleColor', tIn);
 
     // Subtitle
@@ -871,7 +950,7 @@ function refreshUIContent() {
     createElement('label', 'Subtítulo:').parent(sFields);
     let sIn = createInput(appSubtitle).parent(sFields).addClass('ui-input-small');
     sIn.style('color', appSubtitleColor);
-    sIn.input(() => { appSubtitle = sIn.value(); storeItem('appSubtitle', appSubtitle); });
+    sIn.input(() => { appSubtitle = sIn.value(); saveStoryMetadataLocal(); });
     createCompactPicker(sRow, 'appSubtitleColor', sIn);
 
     // Master Volume
@@ -1053,7 +1132,7 @@ function createCompactPicker(parent, propName, targetEl = null) {
         colorMode(HSB, 360, 100, 100);
         let finalC = color(curH, curS, curB);
         window[propName] = finalC.toString('#rrggbb');
-        storeItem(propName, window[propName]);
+        saveStoryMetadataLocal();
         if (targetEl) targetEl.style('color', window[propName]);
         colorMode(RGB, 255);
     };
@@ -1095,6 +1174,7 @@ function resetDefaults() {
         removeItem('videoSettings');
         removeItem('slideDrawings');
         removeItem('masterVolume');
+        removeItem('storyConfigs');
         location.reload();
     }
 }

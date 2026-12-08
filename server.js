@@ -43,6 +43,52 @@ const server = http.createServer((req, res) => {
         return;
     }
 
+    if (pathname === '/api/save-story' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => {
+            body += chunk;
+            if (body.length > 1e6) req.destroy();
+        });
+        req.on('end', () => {
+            try {
+                const payload = JSON.parse(body || '{}');
+                const folder = String(payload.folder || '');
+                if (folder !== 'assets' && !folder.startsWith('assets_')) {
+                    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ ok: false, error: 'Invalid folder name' }));
+                    return;
+                }
+
+                const targetDir = folder === 'assets' ? ROOT : path.resolve(ROOT, folder);
+                if (!targetDir.startsWith(ROOT) || !fs.existsSync(targetDir)) {
+                    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ ok: false, error: 'Folder not found' }));
+                    return;
+                }
+
+                if (payload.config && typeof payload.config === 'object') {
+                    fs.writeFileSync(
+                        path.join(targetDir, 'config.json'),
+                        JSON.stringify(payload.config, null, 2)
+                    );
+                }
+                if (Array.isArray(payload.assetsOrder)) {
+                    fs.writeFileSync(
+                        path.join(targetDir, 'assets.json'),
+                        JSON.stringify(payload.assetsOrder, null, 2)
+                    );
+                }
+
+                res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ ok: true }));
+            } catch (err) {
+                res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ ok: false, error: err.message }));
+            }
+        });
+        return;
+    }
+
     const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const filePath = path.resolve(ROOT, relativePath);
 
